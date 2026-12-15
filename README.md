@@ -1,54 +1,54 @@
-# 할 일 보드
+# 하루·한 주·한 해 — 할 일 관리 앱
 
-일일 / 주간 / 1년 목표를 칸반 보드(todo · doing · done)로 관리하는 웹 앱. GitHub 계정으로 로그인해 본인 할 일만 관리합니다.
-
-- 요구 사항: `docs/PRD.md`
-- 구현 계획: `docs/PLAN.md`
-- 로그인 요구 사항: `docs/LOGIN.md`
-- **GitHub OAuth 설정 가이드: `docs/GITHUB_OAUTH.md`**
+docs/PRD.md와 docs/PLAN.md를 기준으로 만든 할 일 관리 웹 앱입니다. GitHub 계정으로 로그인합니다.
 
 ## 실행
+
+처음 한 번은 GitHub OAuth App 등록과 `.env` 설정이 필요합니다 → **docs/GITHUB_OAUTH.md**
+
 ```bash
-cp .env.example .env   # GitHub OAuth 값 입력 (docs/GITHUB_OAUTH.md)
 npm install
-npm run dev            # API 서버(3000) + 화면(5173)
+npm run dev        # 웹(http://localhost:5173) + API 서버(3001)
+npm test           # 테스트 (Vitest)
+npm run build      # 타입 검사 + 배포용 빌드 (dist/)
+npm start          # 배포 모드: 서버 하나에서 화면과 API 제공
+npm run db:migrate # 마이그레이션만 적용
 ```
-- Node.js 22.13 이상 필요 (내장 SQLite 사용)
-- 브라우저: http://localhost:5173
 
-| 명령 | 설명 |
+## 기술 스택
+- React 19 + TypeScript + Vite
+- Zustand `persist` → 로그인한 사용자의 서버 DB에 저장 (`src/lib/serverStorage.ts`)
+- 서버: Express 5 + express-session + SQLite(better-sqlite3), GitHub OAuth
+- @dnd-kit (드래그 앤 드롭), date-fns (날짜 계산)
+
+## 화면
+| 탭 | 내용 |
 |---|---|
-| `npm run dev` | API 서버 + Vite 개발 서버 동시 실행 |
-| `npm run dev:server` / `npm run dev:web` | 각각 따로 실행 |
-| `npm test` | 화면 로직 테스트(Vitest) + 서버 테스트(node:test) |
-| `npm run build` → `npm start` | 배포 빌드 후 3000 포트에서 화면·API 함께 제공 |
+| 일일 보드 | 날짜별 todo / doing / done 보드, 드래그로 상태·순서 변경, 그날을 포함하는 주간 계획의 진행률, 지난 미완료 목록 |
+| 주간 계획 | 주간 계획 CRUD, 계획별 진행률과 연결된 할 일 목록(주간 뷰) |
+| 1년 목표 | 1년 목표 CRUD, 연결된 주간 계획 진행률의 평균 |
+| 연결 안 된 할 일 | 주간 계획에 연결되지 않은 할 일 모음 |
 
-## 사용법
-- `GitHub로 로그인` → 로그인 후 보드 표시 (비로그인 시 보드·API 접근 불가)
-- `+ 할 일 추가`: 제목(필수), 설명, 기간 유형·날짜 → 상태 `todo`로 생성
-- 카드를 다른 컬럼으로 드래그 → 상태 변경 후 즉시 저장
-- 카드의 `수정` 버튼 또는 카드 클릭 → 수정 / `삭제` 버튼 또는 수정 창의 `삭제` → 확인 후 삭제
-- 키보드: 카드에 포커스 후 `←` `→` 상태 이동, `Enter` 수정, `Delete` 삭제
-- 상단 탭으로 일일 / 주간 / 1년 전환, `‹` `›`로 이전·다음 기간 이동
-- 오른쪽 위 `로그아웃` → 서버 세션 삭제
-
-## 데이터
-- 서버 SQLite DB `data/todo.db` (`users`, `sessions`, `tasks.user_id`)
-- 로그인 전 브라우저에 저장했던 할 일은 로그인 후 `내 계정으로 가져오기`로 이동
-- 주간 기간 값은 해당 주 월요일로 저장
+## PLAN.md의 "정해야 할 것"에 대해 정한 기본값
+- 주 시작 요일: **월요일** (`src/lib/date.ts`의 `WEEK_STARTS_ON`)
+- 할 일은 날짜가 주간 계획 기간 **안에 있을 때만** 연결 가능. 계획 기간을 줄이면 범위 밖 할 일은 연결만 해제
+- 기술 스택: PLAN.md 제안 그대로
 
 ## 구조
 ```
-server/        API 서버 (node:http + node:sqlite, 추가 패키지 없음)
-  app.mjs        라우트 (/auth/*, /api/*)
-  db.mjs         DB 연결 + 마이그레이션
-  github.mjs     GitHub OAuth 호출
-  test/          서버 테스트 (GitHub 응답은 모의)
-src/           화면 (React)
-  Root.tsx       로그인 상태 확인 → 로그인 화면 / 보드
-  repository/    저장소 (apiTaskRepository: 서버, localTaskRepository: 기존 로컬)
+server/
+  index.ts              서버 시작 (.env 읽기)
+  app.ts                Express 앱: 세션, /auth, /api, 배포 시 dist 제공
+  auth.ts               GitHub OAuth 라우트, 로그아웃, requireAuth(401)
+  api.ts                /api/me, /api/state (user_id별 데이터)
+  db.ts, migrations/    SQLite 연결과 마이그레이션 001~003
+  sessionStore.ts       세션을 sessions 테이블에 저장
+  app.test.ts           OAuth·401·로그아웃·user_id 통합 테스트 (가짜 GitHub 서버 사용)
+src/
+  types.ts              데이터 타입 (Todo, WeeklyPlan, YearlyGoal)
+  store.ts              Zustand 스토어: CRUD, 검증, 연결 해제, 저장
+  store.test.ts         PLAN.md 5장 테스트 항목
+  lib/progress.ts       주간·1년 진행률 계산 (저장하지 않고 매번 계산)
+  lib/date.ts           날짜 유틸
+  components/           Board, PlansView, GoalsView, UnlinkedView, 폼·다이얼로그
 ```
-
-## 알려진 제한
-- 드래그 앤 드롭은 HTML5 방식이라 모바일 터치 드래그 미지원 (수정 창의 상태 선택으로 변경 가능)
-- 같은 컬럼 안 순서 변경은 P1 범위

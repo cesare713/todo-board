@@ -1,19 +1,17 @@
+/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { defineConfig } from 'vite'
 
-const API_SERVER = 'http://localhost:3000'
+const API = 'http://localhost:3001'
 
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
-    strictPort: true, // GitHub OAuth 콜백 URL과 포트가 같아야 함
-    proxy: {
-      '/api': API_SERVER,
-      '/auth': API_SERVER,
-    },
+    // OAuth 콜백과 API를 개발 서버(5173)와 같은 주소에서 받도록 프록시 → 세션 쿠키가 그대로 유지된다
+    proxy: { '/api': API, '/auth': API },
   },
   test: {
-    include: ['tests/**/*.test.ts'],
+    environment: 'jsdom',
+    setupFiles: ['./src/test-setup.ts'],
   },
 })

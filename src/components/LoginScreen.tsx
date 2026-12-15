@@ -1,27 +1,18 @@
-const ERROR_MESSAGES: Record<string, string> = {
+const ERROR_TEXT: Record<string, string> = {
   access_denied: 'GitHub에서 로그인을 취소했습니다.',
   invalid_state: '로그인 요청이 만료되었거나 올바르지 않습니다. 다시 시도해 주세요.',
-  github_error: 'GitHub 인증 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.',
-  session_expired: '로그인이 만료되었습니다. 다시 로그인해 주세요.',
-  server_unreachable: '서버에 연결할 수 없습니다. API 서버가 실행 중인지 확인해 주세요.',
 }
 
-interface Props {
-  error: string | null
-}
-
-export default function LoginScreen({ error }: Props) {
+export function LoginScreen({ error }: { error?: string | null }) {
   return (
     <div className="login">
       <div className="login-card">
-        <h1>할 일 보드</h1>
-        <p className="login-desc">일일 · 주간 · 1년 목표를 한 보드에서 관리하세요.</p>
-        {error && (
-          <p className="form-error" role="alert">
-            {ERROR_MESSAGES[error] ?? `로그인에 실패했습니다. (${error})`}
-          </p>
-        )}
-        {/* 서버 라우트로 이동해야 하므로 SPA 내부 이동이 아닌 일반 링크 */}
+        <h1 className="logo">
+          하루<span>·</span>한 주<span>·</span>한 해
+        </h1>
+        <p className="login-copy">할 일을 주간 계획과 1년 목표에 연결해 관리하세요.</p>
+        {error && <p className="form-error">{ERROR_TEXT[error] ?? 'GitHub 로그인에 실패했습니다. 다시 시도해 주세요.'}</p>}
+        {/* OAuth는 전체 페이지 이동이어야 하므로 링크로 보낸다 */}
         <a className="btn btn-github" href="/auth/github">
           <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
             <path

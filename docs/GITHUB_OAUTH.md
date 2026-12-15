@@ -1,72 +1,69 @@
-# GitHub OAuth 설정 가이드
+# GitHub OAuth 로그인 설정 가이드
 
 ## 1. GitHub OAuth App 만들기
-1. GitHub → Settings → Developer settings → **OAuth Apps** → **New OAuth App**
-   - 바로가기: https://github.com/settings/developers
-2. 입력값 (개발용)
-   | 항목 | 값 |
-   |---|---|
-   | Application name | 할 일 보드 (자유) |
-   | Homepage URL | `http://localhost:5173` |
-   | Authorization callback URL | `http://localhost:5173/auth/github/callback` |
-3. **Register application** → `Client ID` 확인
-4. **Generate a new client secret** → `Client secret` 복사 (한 번만 보임)
+1. GitHub → **Settings** → **Developer settings** → **OAuth Apps** → **New OAuth App**
+2. 아래처럼 입력하고 **Register application**
 
-## 2. `.env` 설정
-프로젝트 루트에서 `.env.example`을 `.env`로 복사하고 값을 채웁니다.
+| 항목 | 개발용 값 |
+|---|---|
+| Application name | 하루·한 주·한 해 (자유) |
+| Homepage URL | `http://localhost:5173` |
+| Authorization callback URL | `http://localhost:5173/auth/github/callback` |
+
+3. 만들어진 앱 화면에서 **Client ID**를 복사
+4. **Generate a new client secret**을 눌러 **Client secret**을 복사 (한 번만 보이므로 바로 저장)
+
+## 2. .env 만들기
+```bash
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 ```
-GITHUB_CLIENT_ID=발급받은_Client_ID
-GITHUB_CLIENT_SECRET=발급받은_Client_secret
-APP_URL=http://localhost:5173
+`.env`에 값을 채웁니다.
 ```
-- `CLIENT_SECRET`은 코드에 넣지 않고 `.env`로만 전달합니다. `.env`는 `.gitignore`에 포함되어 있습니다.
-- 변수 이름이 위와 정확히 같아야 합니다.
+GITHUB_CLIENT_ID=복사한 Client ID
+GITHUB_CLIENT_SECRET=복사한 Client secret
+SESSION_SECRET=아래 명령으로 만든 값
+```
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+- `.env`는 `.gitignore`에 들어 있습니다. 비밀값은 코드에 넣지 말고 `.env`에만 두세요.
+- 서버는 `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `SESSION_SECRET`이 없으면 시작하지 않습니다.
 
 ## 3. 실행
 ```bash
 npm install
-npm run dev      # API 서버(3000) + 화면(5173) 동시 실행
+npm run dev        # 웹(5173) + API 서버(3001)를 함께 실행
 ```
-브라우저에서 http://localhost:5173 → **GitHub로 로그인**
+브라우저에서 `http://localhost:5173` → **GitHub로 로그인**.
+- DB(SQLite)는 `data/app.db`에 생기고, 서버가 시작할 때 마이그레이션이 자동 적용됩니다.
+- 마이그레이션만 따로 적용하려면 `npm run db:migrate`
 
-- Node.js **22.13 이상** 필요 (내장 SQLite 사용). `node -v`로 확인
-- DB 파일: `data/todo.db` (첫 실행 시 자동 생성·마이그레이션)
-
-## 4. 배포 빌드로 실행할 때
-```bash
-npm run build
-npm start        # http://localhost:3000 에서 화면 + API 함께 제공
-```
-- `.env`의 `APP_URL=http://localhost:3000`으로 변경
-- GitHub OAuth App의 콜백 URL도 `http://localhost:3000/auth/github/callback`으로 변경 (또는 배포용 OAuth App을 따로 생성)
-- HTTPS 주소(`https://...`)를 쓰면 세션 쿠키에 `Secure`가 자동 적용됩니다.
-
-## 5. 동작 방식
+## 4. 동작 방식
 | 경로 | 설명 |
 |---|---|
-| `GET /auth/github` | state 생성(쿠키 보관) 후 GitHub 인증 페이지로 이동 |
-| `GET /auth/github/callback` | state 검증 → code를 토큰으로 교환 → 사용자 조회 → `users`에 username·avatar_url 저장 → 세션 생성 |
-| `POST /auth/logout` | DB 세션 행 삭제 + 세션 쿠키 삭제 |
-| `GET /api/me` | 로그인 사용자 정보 (비로그인 401) |
-| `GET/POST /api/tasks`, `PUT/DELETE /api/tasks/:id` | 본인 할 일만 (비로그인 401, 남의 할 일 404) |
-| `POST /api/tasks/import` | 로그인 전 브라우저에 저장한 할 일을 계정으로 가져오기 |
+| `GET /auth/github` | CSRF 방지용 `state`를 세션에 저장하고 GitHub 로그인 페이지로 이동 |
+| `GET /auth/github/callback` | `state` 확인 → `code`를 토큰으로 교환 → GitHub 사용자 정보 조회 → `users`에 `username`, `avatar_url` 저장(있으면 갱신) → 세션 ID 새로 발급 |
+| `POST /auth/logout` | DB `sessions` 행 삭제 + 쿠키 삭제 |
+| `GET /api/me`, `GET·PUT /api/state` | 로그인하지 않으면 **401**. 할 일 데이터는 `user_id`로 사용자별로 분리 |
 
-- GitHub 액세스 토큰은 사용자 조회에만 쓰고 저장하지 않습니다.
-- 세션 토큰은 해시로만 DB에 저장합니다.
-- 변경 요청은 같은 출처 + `X-Requested-With` 헤더를 확인합니다 (CSRF 방어).
+- GitHub 액세스 토큰은 사용자 정보 조회에만 쓰고 저장하지 않습니다 (scope: `read:user`).
+- 세션 쿠키 `todo.sid`: HttpOnly, SameSite=Lax, 30일.
 
-## 6. DB 마이그레이션
-`server/db.mjs`의 `MIGRATIONS`가 서버 시작 시 순서대로 한 번씩 적용됩니다 (`schema_migrations` 테이블에 기록).
-- `001_create_tasks`: 기존 할 일 스키마
-- `002_add_users_sessions_and_task_user_id`: `users`, `sessions` 생성 + `tasks.user_id` 컬럼·인덱스 추가
+## 5. 마이그레이션
+| 파일 | 내용 |
+|---|---|
+| `server/migrations/001_create_todo_tables.sql` | 기존 할 일 데이터 스키마(todos, weekly_plans, yearly_goals) |
+| `server/migrations/002_add_users_and_user_id.sql` | `users` 테이블 추가, 세 테이블에 `user_id` 컬럼과 인덱스 추가 |
+| `server/migrations/003_create_sessions.sql` | 로그인 세션 테이블 |
 
-기존 브라우저 저장(localStorage) 데이터는 로그인 후 화면 상단의 **내 계정으로 가져오기**로 옮깁니다. 원본은 `todo-app:tasks:v1:imported` 키에 보관됩니다.
+**기존 데이터 이전:** 로그인 기능 전에 브라우저(localStorage)에 저장해 둔 데이터가 있으면, 처음 로그인할 때 그 계정의 데이터로 서버에 옮겨지고 브라우저 쪽 데이터는 지워집니다. (서버에 이미 그 계정의 데이터가 있으면 옮기지 않습니다.)
+
+## 6. 배포할 때
+1. GitHub OAuth App의 Homepage URL / callback URL을 실제 주소로 바꾸거나, 배포용 OAuth App을 따로 만듭니다.
+2. `.env`: `APP_URL=https://내도메인`, `GITHUB_CALLBACK_URL=https://내도메인/auth/github/callback`, `COOKIE_SECURE=true`
+3. `npm run build` 후 `npm start` → 한 서버(PORT)에서 화면과 API를 함께 제공합니다.
 
 ## 문제 해결
-| 증상 | 확인 |
-|---|---|
-| 로그인 버튼 → `서버 설정 누락` | `.env`의 `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
-| GitHub 화면에 `redirect_uri is not associated` | OAuth App 콜백 URL이 `{APP_URL}/auth/github/callback`과 정확히 같은지 |
-| 로그인 후 `요청이 만료되었거나 올바르지 않습니다` | 같은 주소(localhost vs 127.0.0.1)로 접속했는지 |
-| `서버에 연결할 수 없습니다` | `npm run dev`로 API 서버가 함께 실행 중인지, 3000 포트 충돌 |
-| `Node.js 22.13 이상이 필요합니다` | Node 업그레이드 |
+- **로그인 후 `login_error=redirect_uri_mismatch`**: OAuth App의 callback URL과 `GITHUB_CALLBACK_URL`이 글자 하나까지 같은지 확인하세요.
+- **`npm install`에서 better-sqlite3 설치 실패 (Windows)**: Node LTS 버전(20 또는 22)을 쓰면 미리 빌드된 파일을 받습니다. 그래도 실패하면 Visual Studio Build Tools(C++)가 필요합니다.
+- **"서버에 연결할 수 없습니다"**: `npm run dev`로 API 서버까지 함께 띄웠는지, `.env` 값이 비어 있지 않은지 확인하세요.

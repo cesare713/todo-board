@@ -1,123 +1,129 @@
-import { useState } from 'react'
-import ImportBanner from './components/ImportBanner'
-import UserMenu from './components/UserMenu'
-import Board from './components/Board'
-import ConfirmDialog from './components/ConfirmDialog'
-import PeriodNavigator from './components/PeriodNavigator'
-import PeriodTabs from './components/PeriodTabs'
-import StorageBanner from './components/StorageBanner'
-import TaskFormModal from './components/TaskFormModal'
-import Toast from './components/Toast'
-import type { Task } from './domain/task'
-import type { User } from './lib/api'
-import { useStore } from './lib/useStore'
-import { periodStore } from './store'
-import type { TaskStore } from './store/taskStore'
+import { useEffect, useState } from 'react'
+import { Board } from './components/Board'
+import { GoalsView } from './components/GoalsView'
+import { LoginScreen } from './components/LoginScreen'
+import { PlansView } from './components/PlansView'
+import { UnlinkedView } from './components/UnlinkedView'
+import { hasPendingLegacyImport, useSyncStatus } from './lib/serverStorage'
+import { useStore } from './store'
 
-type FormState = { mode: 'create' } | { mode: 'edit'; task: Task } | null
+type Tab = 'board' | 'plans' | 'goals' | 'unlinked'
 
-interface Props {
-  user: User
-  taskStore: TaskStore
-  onLogout: () => void
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'board', label: '일일 보드' },
+  { id: 'plans', label: '주간 계획' },
+  { id: 'goals', label: '1년 목표' },
+  { id: 'unlinked', label: '연결 안 된 할 일' },
+]
+
+interface Me {
+  username: string
+  avatarUrl: string | null
 }
 
-export default function App({ user, taskStore, onLogout }: Props) {
-  const tasks = useStore(taskStore.store, (s) => s.tasks)
-  const error = useStore(taskStore.store, (s) => s.error)
-  const corrupted = useStore(taskStore.store, (s) => s.corrupted)
-  const persistent = useStore(taskStore.store, (s) => s.persistent)
-  const periodType = useStore(periodStore.store, (s) => s.type)
-  const periodValues = useStore(periodStore.store, (s) => s.values)
-  const periodValue = periodValues[periodType]
+type Auth = { kind: 'loading' } | { kind: 'anon'; error: string | null } | { kind: 'failed' } | { kind: 'user'; me: Me }
 
-  const [form, setForm] = useState<FormState>(null)
-  const [deleting, setDeleting] = useState<Task | null>(null)
+/** 로그인 확인 → 로그인했으면 서버에서 데이터를 불러온 뒤 앱을 보여준다 */
+export default function App() {
+  const [auth, setAuth] = useState<Auth>({ kind: 'loading' })
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const loginError = params.get('login_error')
+    if (loginError) window.history.replaceState(null, '', window.location.pathname)
+    ;(async () => {
+      try {
+        const res = await fetch('/api/me')
+        if (res.status === 401) return setAuth({ kind: 'anon', error: loginError })
+        if (!res.ok) throw new Error(String(res.status))
+        const me = (await res.json()) as Me
+        await useStore.persist.rehydrate()
+        // 로그인 전 이 브라우저에 있던 데이터를 불러왔으면 바로 서버에 저장한다 (persist가 setItem 호출)
+        if (hasPendingLegacyImport()) useStore.setState({})
+        setAuth({ kind: 'user', me })
+      } catch (err) {
+        console.error(err)
+        setAuth({ kind: 'failed' })
+      }
+    })()
+  }, [])
+
+  if (auth.kind === 'loading') return <div className="login"><p className="panel-sub">불러오는 중…</p></div>
+  if (auth.kind === 'failed')
+    return (
+      <div className="login">
+        <div className="login-card">
+          <p className="form-error">서버에 연결할 수 없습니다. 서버가 실행 중인지 확인하세요.</p>
+          <button type="button" className="btn" onClick={() => window.location.reload()}>
+            다시 시도
+          </button>
+        </div>
+      </div>
+    )
+  if (auth.kind === 'anon') return <LoginScreen error={auth.error} />
+  return <TodoApp me={auth.me} />
+}
+
+function UserMenu({ me }: { me: Me }) {
+  const status = useSyncStatus((s) => s.status)
+  const [busy, setBusy] = useState(false)
+
+  const logout = async () => {
+    setBusy(true)
+    try {
+      await fetch('/auth/logout', { method: 'POST' })
+    } finally {
+      // 메모리에 남은 데이터까지 지우기 위해 페이지를 새로 불러온다
+      window.location.replace('/')
+    }
+  }
+
+  return (
+    <div className="user-menu">
+      {status === 'saving' && <span className="sync">저장 중…</span>}
+      {status === 'error' && <span className="sync sync-error">저장 실패</span>}
+      {me.avatarUrl && <img className="avatar" src={me.avatarUrl} alt="" width={28} height={28} />}
+      <span className="username">{me.username}</span>
+      <button type="button" className="btn btn-sm" onClick={logout} disabled={busy}>
+        로그아웃
+      </button>
+    </div>
+  )
+}
+
+function TodoApp({ me }: { me: Me }) {
+  const [tab, setTab] = useState<Tab>('board')
+  const unlinkedCount = useStore((s) => s.todos.filter((t) => !t.weeklyPlanId).length)
 
   return (
     <div className="app">
       <header className="app-header">
-        <h1>할 일 보드</h1>
-        <div className="app-header-actions">
-          <button className="btn btn-primary" onClick={() => setForm({ mode: 'create' })}>
-            + 할 일 추가
-          </button>
-          <UserMenu user={user} onLogout={onLogout} />
-        </div>
+        <h1 className="logo">
+          하루<span>·</span>한 주<span>·</span>한 해
+        </h1>
+        <nav className="tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className={`tab${tab === t.id ? ' is-active' : ''}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+              {t.id === 'unlinked' && unlinkedCount > 0 && <span className="tab-badge">{unlinkedCount}</span>}
+            </button>
+          ))}
+        </nav>
+        <UserMenu me={me} />
       </header>
-
-      <ImportBanner onImported={taskStore.actions.reload} />
-
-      <StorageBanner
-        corrupted={corrupted}
-        persistent={persistent}
-        getBackup={taskStore.actions.getBackup}
-        onReset={taskStore.actions.resetCorrupted}
-      />
-
-      <nav className="period-bar">
-        <PeriodTabs value={periodType} onChange={periodStore.actions.setType} />
-        <PeriodNavigator
-          type={periodType}
-          value={periodValue}
-          onPrev={() => periodStore.actions.shift(-1)}
-          onNext={() => periodStore.actions.shift(1)}
-          onToday={periodStore.actions.goToday}
-        />
-      </nav>
-
-      <Board
-        tasks={tasks}
-        periodType={periodType}
-        periodValue={periodValue}
-        onMove={taskStore.actions.move}
-        onEdit={(task) => setForm({ mode: 'edit', task })}
-        onDelete={setDeleting}
-      />
-
-      {form && (
-        <TaskFormModal
-          task={form.mode === 'edit' ? form.task : undefined}
-          defaultPeriodType={periodType}
-          periodValues={periodValues}
-          onClose={() => setForm(null)}
-          onDelete={
-            form.mode === 'edit'
-              ? () => {
-                  setDeleting(form.task)
-                  setForm(null)
-                }
-              : undefined
-          }
-          onSubmit={(data) => {
-            const result =
-              form.mode === 'edit'
-                ? taskStore.actions.update(form.task.id, data)
-                : taskStore.actions.create(data)
-            if (result.ok) {
-              setForm(null)
-              // 다른 기간에 저장했다면 그 기간 보드로 이동
-              if (result.task) periodStore.actions.show(result.task.period_type, result.task.period_value)
-            }
-            return result
-          }}
-        />
-      )}
-
-      {deleting && (
-        <ConfirmDialog
-          title="할 일 삭제"
-          message={`'${deleting.title}'을(를) 삭제할까요? 삭제하면 되돌릴 수 없습니다.`}
-          confirmLabel="삭제"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => {
-            taskStore.actions.remove(deleting.id)
-            setDeleting(null)
-          }}
-        />
-      )}
-
-      <Toast message={error} onClose={taskStore.actions.clearError} />
+      <main>
+        {tab === 'board' && <Board />}
+        {tab === 'plans' && <PlansView />}
+        {tab === 'goals' && <GoalsView />}
+        {tab === 'unlinked' && <UnlinkedView />}
+      </main>
     </div>
   )
 }
